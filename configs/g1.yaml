@@ -1,0 +1,76 @@
+# humanoid/configs/ppo_walking_v2.yaml
+
+algorithm:
+  class_name: ppo
+
+  # 优势归一化
+  normalize_advantage_per_mini_batch: false
+
+  # 价值函数
+  value_loss_coef: 1.0
+  clip_param: 0.2
+  use_clipped_value_loss: true
+
+  # train 参数
+  learning_rate: 0.001
+  num_length_epochs: 5
+  num_mini_batches: 4 # mini batch size = num_envs * num_steps / num_mini_batches
+  schedule: adaptive # adaptive, fixed
+
+# 环境参数 (Environment)
+env:
+  render: false                       # 训练时是否开启渲染（会变慢）
+  action_repeat: 2 # 动作重复次数，对应底盘控制的采样周期
+  # 训练阶段：stand -> balance -> walk -> gait
+  training_stage: "walk"
+  max_episode_steps: 1000
+  command_lin_vel_x: 0.05
+  command_yaw_rate: 0.0
+  action_scale: 0.08
+  reward_scaling:
+    # === 核心正向奖励 ===
+    vel: 1.0,          # 速度跟踪（最重要的任务目标）
+    survival: 0.05,    # 生存奖励（只要没摔，就给一点点甜头�?
+    height: 0.2,       # 高度奖励（维持稳定高度，防止躺地�?
+    upright: 0.2,      # 直立奖励（防止侧�?仰翻，但不能太强，否则机器人不敢动）
+
+    # === 致命惩罚（解决抽搐和空翻的关键！�?===
+    smooth: -0.02,     # 动作平滑惩罚（防止高频抖动。如果还在抽搐，请改�?-0.05 �?-0.1！）
+    torque: -1e-5,     # 扭矩惩罚（防止用蛮力维持平衡，导致突然摔倒）
+    joint_acc: -5e-7,  # ★★�?关节加速度惩罚（防止抽搐的核武器！必须要有！）
+    foot_contact: 0.1, # 足部接触奖励（鼓励双脚交替落地，防止滑行�?
+
+
+# PPO 算法超参�?(Agent)
+policy:
+  class_name: ActorCritic
+  activation: elu
+  actor_hidden_dims: [128, 128, 128]
+  critic_hidden_dims: [128, 128, 128]
+  init_noise_std: 1.0
+  noise_std_type: scalar  # 'scalar' or 'log'
+
+
+# 训练过程参数
+runner:
+  num_steps_per_env: 24
+  max_iterations: 1500
+  empirical_normalization: false
+
+  # 日志log参数
+  save_interval: 50
+  experiment_name: G1_walking_experiment
+  run_name: ""
+
+  # 日志
+  logger: tensorboard
+  neptune_project: legged_gym
+  wandb_project: legged_gym
+
+  # 加载重新开始
+  load_run: -1
+  checkpoint: -1
+
+
+runner_class_name: OnPolicyRunner
+seed: 1

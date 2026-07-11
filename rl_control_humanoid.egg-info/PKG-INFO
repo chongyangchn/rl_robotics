@@ -1,0 +1,8 @@
+Metadata-Version: 2.4
+Name: rl_control_humanoid
+Version: 0.0.0
+Requires-Dist: torch
+Requires-Dist: numpy
+Requires-Dist: mujoco
+Requires-Dist: pyyaml
+Dynamic: requires-dist
