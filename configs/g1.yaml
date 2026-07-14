@@ -54,11 +54,12 @@ policy:
 # 训练过程参数
 runner:
   num_steps_per_env: 24
-  max_iterations: 1500
+  max_episodes: 100_000
+  steps_per_episode: 2048
   empirical_normalization: false
 
   # 日志log参数
-  save_interval: 50
+  checkpoint_interval: 100
   experiment_name: G1_walking_experiment
   run_name: ""
 
