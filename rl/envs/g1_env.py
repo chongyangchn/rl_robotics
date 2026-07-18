@@ -43,7 +43,7 @@ class G1Env:
         self.target_height = 0.82
 
         # 速度指令（训练循环里可以重置它）
-        self.command = np.array([0.3, 0.0], dtype=np.float32)   # [前向速度, 转向速度]
+        self.command = np.array([0.2, 0.0], dtype=np.float32)   # [前向速度, 转向速度]
 
 
         
@@ -126,18 +126,20 @@ class G1Env:
         ])
 
         # 合计: 3+3+3+2+29+29+29+2+2 = 102
+
+
         return obs
     
       
     def _is_done(self):
         height = self.data.qpos[2]
 
-        if height < 0.6 or height > 1.3:
+        if height < 0.4 or height > 1.4:
             return True
         
         rot = quat_to_rotmat(self.data.qpos[3:7])
         upright = (rot.T @ np.array([0.0, 0.0, -1.0]))[2]  # 投影重力的 z 分量
-        if upright < 0.7:  # cos(45°) ≈ 0.707
+        if upright > -0.5:  # cos(45°) ≈ 0.707
             return True
 
         
@@ -165,9 +167,10 @@ class G1Env:
     # 环境交互
     def step(self, action):
         action = np.clip(action, -1.0, 1.0)
-        self.data.ctrl[:] = self.joint_low + (action + 1.0) * 0.5 * (self.joint_high - self.joint_low) # 将动作值映射到mujoco定义的范围内
+        self.data.ctrl[:] = self.default_joint_pos + action * self.action_scale # 将动作值映射到mujoco定义的范围内
 
-        mujoco.mj_step(self.model, self.data)
+        for _ in range(self.action_repeat):
+            mujoco.mj_step(self.model, self.data)
 
         obs = self._get_obs()
         reward = self._caculate_reward(action)
@@ -180,7 +183,7 @@ class G1Env:
         return obs, reward, is_done, info
 
     def _caculate_reward(self, action):
-        sigma = 0.5
+        sigma = 0.25
         # 1、线速度跟踪
         lin_vel = self.data.qvel[:3]
         rot = quat_to_rotmat(self.data.qpos[3:7])
@@ -204,11 +207,16 @@ class G1Env:
         air_time_reward = 0.0
         command_mag = abs(self.command[0]) + abs(self.command[1])
         if command_mag > 0.1:
-            air_time_reward = (1.0 - foot_contact[0]) + (1.0 - foot_contact[1]) # 离开地面给奖励
-            air_time_reward = air_time_reward / 2.0  # 归一化到 [0, 1]
+            both_in_air = (1.0 - foot_contact[0]) * (1.0 - foot_contact[1])   # 双脚离地 → 1
+            single_stance = (foot_contact[0] + foot_contact[1]) == 1   # 恰好一只脚着地 → 1
+            air_time_reward = single_stance.astype(float) - both_in_air
+            # 单脚 → +1，双脚 → -1，都着地 → 0
 
         # 5、动作平滑出发
         action_rate_penalty = np.mean((action - self.prev_action)**2)
+
+        # 6、生存奖励
+        survival_reward = 1.0
 
         total_reward = (
             + 2.0 * track_lin_vel_reward
@@ -216,6 +224,7 @@ class G1Env:
             + 1.0 * upright_reward
             + 0.5 * air_time_reward
             - 0.01 * action_rate_penalty
+            + 0.5 * survival_reward
         )
         return total_reward
 

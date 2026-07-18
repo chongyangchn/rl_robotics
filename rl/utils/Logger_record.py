@@ -20,9 +20,9 @@ class RLLogger:
 
         self.logger = logging.getLogger()
         
-    def add_scalar(self, tag, calue, step):
+    def add_scalar(self, tag, value, step):
         """同时记录到 TensorBoard 并打印"""
-        self.writer.add_scalar(tag, calue, step)
+        self.writer.add_scalar(tag, value, step)
 
     def info(self, msg):
         self.logger.info(msg)

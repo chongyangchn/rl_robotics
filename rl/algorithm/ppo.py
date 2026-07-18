@@ -16,7 +16,7 @@ class PPO:
             lam=0.95,
             clip_epsilon=0.2,
             lr=1e-3,
-            entropy_coef=0.005,
+            entropy_coef=0.001,
             value_loss_coef=0.5,
             update_epochs=3,
             batch_size=256,
@@ -40,7 +40,7 @@ class PPO:
             actor_hidden_dims=[256, 256, 256],
             critic_hidden_dims=[256, 256, 256],
             activation="elu",
-            init_noise_std=0.3,
+            init_noise_std=0.6,
             noise_std_type="scalar",
         ).to(self.device)
 
@@ -99,6 +99,9 @@ class PPO:
         total_actor_loss = 0.0
         total_critic_loss = 0.0
         num_updates = 0
+        total_entropy = 0.0
+        total_approx_kl = 0.0
+        total_grad_norm = 0.0
 
         for _ in range(self.update_epochs):
             indices = np.arange(len(states))
@@ -113,6 +116,7 @@ class PPO:
                 entropy = self.model.entropy.mean()
 
                 ratio = torch.exp(log_probs_now - log_probs_old[idx])
+                log_ratio = log_probs_now - log_probs_old[idx]
 
                 surr1 = ratio * advantages[idx]
                 surr2 = torch.clamp(ratio, 1.0 - self.clip_epsilon, 1.0 + self.clip_epsilon) * advantages[idx]
@@ -124,17 +128,33 @@ class PPO:
 
                 self.optimizer.zero_grad()
                 loss.backward()
-                nn.utils.clip_grad_norm_(self.model.parameters(), 0.5)
+                grad_norm = nn.utils.clip_grad_norm_(self.model.parameters(), 0.5)
                 self.optimizer.step()
 
                 total_actor_loss += actor_loss.item()
                 total_critic_loss += critic_loss.item()
+                total_entropy += entropy.item()
+                with torch.no_grad():
+                    approx_kl = ((ratio - 1.0) - log_ratio).mean().item()
+                total_approx_kl += approx_kl
+                total_grad_norm += grad_norm.item()
                 num_updates += 1
 
+        # Explained variance: 1 - Var(returns - values) / Var(returns)
+        with torch.no_grad():
+            explained_var = 1.0 - (returns - values).var() / (returns.var() + 1e-8)
+
+        lr = self.optimizer.param_groups[0]['lr']
+
         return {
-            "actor_loss": total_actor_loss / num_updates,
-            "critic_loss": total_critic_loss / num_updates,
-        }
+        "actor_loss": total_actor_loss / num_updates,
+        "critic_loss": total_critic_loss / num_updates,
+        "entropy": total_entropy / num_updates,
+        "approx_kl": total_approx_kl / num_updates,
+        "explained_variance": explained_var.item(),
+        "grad_norm": total_grad_norm / num_updates,
+        "learning_rate": lr,
+    }
 
     def save(self, path):
         torch.save({
