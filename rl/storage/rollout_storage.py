@@ -20,9 +20,9 @@ class RolloutBuffer:
         self.log_probs.append(log_prob)
         self.values.append(value)
 
-    
-    def fnish_path(self, last_value=0.0):
-        n = len(self.rewards)
+
+    # def fnish_path(self, last_value=0.0):
+    #     n = len(self.rewards)
     
     # 数据清零
     def clear(self):

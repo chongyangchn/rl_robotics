@@ -40,7 +40,7 @@ class PPO:
             actor_hidden_dims=[256, 256, 256],
             critic_hidden_dims=[256, 256, 256],
             activation="elu",
-            init_noise_std=1.0,
+            init_noise_std=0.3,
             noise_std_type="scalar",
         ).to(self.device)
 
@@ -66,7 +66,7 @@ class PPO:
             action = self.model.act_inference(obs)
         return action.cpu().numpy()
 
-    def update(self, buffer):
+    def update(self, buffer, last_value=None):
         """PPO update: GAE -> advantage normalization -> multi-epoch training"""
         # 1. convert buffer data to tensor
         states = torch.from_numpy(np.stack(buffer.states)).float().to(self.device)
@@ -80,7 +80,8 @@ class PPO:
         advantages = torch.zeros_like(rewards)
         returns = torch.zeros_like(rewards)
         gae = 0.0
-        next_value = 0.0
+        # next_value = 0.0
+        next_value = last_value if last_value is not None else 0.0
         for t in reversed(range(len(rewards))):
             if dones[t]:
                 next_value = 0.0

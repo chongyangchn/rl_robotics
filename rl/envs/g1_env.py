@@ -215,7 +215,7 @@ class G1Env:
             + 1.0 * track_ang_vel_reward
             + 1.0 * upright_reward
             + 0.5 * air_time_reward
-            - 0.01 * track_lin_vel_reward
+            - 0.01 * action_rate_penalty
         )
         return total_reward
 

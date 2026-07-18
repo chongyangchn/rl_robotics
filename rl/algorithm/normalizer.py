@@ -13,7 +13,16 @@ class RunningMeanStd:
         delta = x - self.mean
         self.mean += delta / self.count
         delta2 = x - self.mean
-        self.var += delta + delta2
+        self.var += delta * delta2
 
     def normalize(self, x):
-        return (x - self.mean) / (np.sqrt(self.var) + 1e-8)
+        std = np.sqrt(self.var / max(self.count, 1)) + 1e-8
+        return (x - self.mean) / std
+    
+    def state_dict(self):
+        return {"mean": self.mean, "var": self.var, "count": self.count}
+    
+    def load_state_dict(self, state):
+        self.mean = state["mean"]
+        self.var = state["var"]
+        self.count = state["count"]
