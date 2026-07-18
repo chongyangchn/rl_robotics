@@ -8,6 +8,7 @@ import yaml
 import time
 
 from tqdm import tqdm
+from datetime import datetime
 from rl.algorithm import PPO, RunningMeanStd
 from rl.modules import ActorCritic
 from rl.storage import RolloutBuffer
@@ -18,10 +19,11 @@ from rl.envs import G1Env
 def train():
     start_time = time.time()
 
-    log_dir = "outputs/logs/ppo_train"
+    run_name = datetime.now().strftime("%Y%m%d_%H%M%S")
+    log_dir = f"outputs/logs/ppo_train{run_name}"
     logger = RLLogger(log_dir)
 
-    model_dir = "outputs/logs/ppo_train"
+    model_dir = f"outputs/logs/ppo_train{run_name}"
     os.makedirs(model_dir, exist_ok=True)
 
     with open("configs/g1.yaml", "r", encoding="utf-8") as f:
@@ -37,10 +39,17 @@ def train():
     obs_normalizer = RunningMeanStd(shape=(num_actor_obs, ))
 
     ppo_agent = PPO(
-        num_actor_obs, num_critic_obs, num_actions,
-        gamma=0.99, lam=0.95, clip_epsilon=0.2, lr=1e-3,
-        entropy_coef=0.005, value_loss_coef=0.5,
-        update_epochs=3, batch_size=256,
+        num_actor_obs, 
+        num_critic_obs, 
+        num_actions,
+        gamma=0.99, 
+        lam=0.95, 
+        clip_epsilon=0.2, 
+        lr=1e-4,
+        entropy_coef=0.005, 
+        value_loss_coef=0.5,
+        update_epochs=3, 
+        batch_size=256,
     )
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -79,7 +88,7 @@ def train():
                 done_count += 1
                 episode_lengths_this_rollout.append(steps_since_reset)
                 steps_since_reset = 0
-                
+
                 obs_raw = g1_env.reset()
                 obs = obs_normalizer.normalize(obs_raw)
                 obs_normalizer.update(obs_raw)

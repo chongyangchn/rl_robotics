@@ -156,10 +156,12 @@ class G1Env:
 
         self.prev_action.fill(0.0)
 
-        self.command = np.array([
-            np.random.uniform(0.2, 0.6),  # 前向速度 0.2~0.6 m/s
-            np.random.uniform(-0.5, 0.5), # 转向速度 -0.5~0.5 rad/s
-        ])
+        # self.command = np.array([
+        #     np.random.uniform(0.2, 0.6),  # 前向速度 0.2~0.6 m/s
+        #     np.random.uniform(-0.5, 0.5), # 转向速度 -0.5~0.5 rad/s
+        # ])
+        
+        self.command = np.array([0.3, 0.0])
 
         return self._get_obs()
 
@@ -225,7 +227,7 @@ class G1Env:
             + 0.5 * air_time_reward
             - 0.01 * action_rate_penalty
             + 0.5 * survival_reward
-        )
+        ) / 100.0
         return total_reward
 
 

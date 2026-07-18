@@ -1,0 +1,6 @@
+torch>=2.0.0
+mujoco>=3.0.0
+numpy>=1.24
+pyyaml>=6.0
+tqdm>=4.60
+tensorboard>=2.10
