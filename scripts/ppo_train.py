@@ -6,6 +6,8 @@ import torch
 import numpy as np
 import yaml
 import time
+import mujoco
+import mujoco.viewer
 
 from tqdm import tqdm
 from datetime import datetime
@@ -158,5 +160,79 @@ def train():
     print(f"Total time for {max_episodes} episodes: {(end_time - start_time) / 60:.2f}min")
 
 
+
+
+def evaluate_demo():
+    start_time = time.time()
+
+    # 1、最新训练好的模型
+    check_point_pth_path = r"C:\Users\cychn\Desktop\logs\ppo_train20260718_173012\ga_actor_8700.pth"
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"using device: {device}")
+    ckpt = torch.load(check_point_pth_path, map_location=device, weights_only=False)
+    print(f"加载第{ckpt['episode']}轮训练的模型")
+
+    # 2、创建环境
+    g1_env = G1Env("resources/unitree_g1/scene.xml")
+    num_actor_obs = g1_env.obs_dim
+    num_critic_obs = g1_env.obs_dim
+    num_actions = g1_env.action_dim
+    obs = g1_env.reset()
+
+    # 3、创建模型加载Actor的权重
+    model = ActorCritic(
+        num_actor_obs,
+        num_critic_obs,
+        num_actions,
+        actor_hidden_dims = [256, 256],
+        critic_hidden_dims = [256, 256],
+        activation="elu",
+        init_noise_std = 0.3, 
+        noise_std_type = "scalar",
+    ).to(device)
+    model.actor.load_state_dict(ckpt["actor_state_dict"])
+    # model.evaluate()
+
+    # 4、归一化
+    obs_normalizer = RunningMeanStd(shape=(num_actor_obs, ))
+    obs_normalizer.load_state_dict(ckpt["normalizer"])
+
+    # 5、演示
+    episode_reward = 0
+    step_count = 0
+
+    with mujoco.viewer.launch_passive(g1_env.model, g1_env.data) as viewer:
+        viewer.cam.distance = 3.0
+        viewer.cam.azimuth = 90
+        viewer.cam.elevation = -15
+
+        print("演示开始！按 ESC 或关闭窗口退出")
+
+        while viewer.is_running():
+            # 归一化观测
+            norm_obs = obs_normalizer.normalize(obs)
+            obs_tensor = torch.from_numpy(norm_obs).float().to(device)
+
+            with torch.no_grad():
+                action = model.act_inference(obs_tensor).cpu().numpy()
+
+            obs, reward, done, _ = g1_env.step(action)
+            episode_reward += reward
+            step_count += 1
+
+            if done:
+                unscaled = episode_reward * 100
+                print(f"摔倒！存活 {step_count} 步，累计奖励: {episode_reward:.3f} (缩放前: {unscaled:.1f})")
+                episode_reward = 0.0
+                step_count = 0
+                obs = g1_env.reset()
+
+            viewer.sync()
+            # 以真实时间速度播放
+            time.sleep(g1_env.dt)
+
+    print("演示结束")
+
 if __name__ == "__main__":
-    train()
+    # train()
+    evaluate_demo()
