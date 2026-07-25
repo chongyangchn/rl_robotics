@@ -1,4 +1,4 @@
-import torch
+﻿import torch
 import torch.nn as nn
 import torch.optim as optim
 import numpy as np
@@ -48,16 +48,28 @@ class PPO:
 
     def act(self, obs):
         """Training: sample action, return (action, log_prob, value)"""
+        """Training: 单次 CPU-GPU 传输，返回 (action, log_prob, value)"""
         if not isinstance(obs, torch.Tensor):
             obs = torch.from_numpy(obs).float().to(self.device)
 
         with torch.no_grad():
-            action = self.model.act(obs)
-            log_prob = self.model.get_actions_log_prob(action)
-            value = self.model.evaluate(obs)
+            action, log_prob, value = self.model.act_with_value(obs)
 
-        return action.cpu().numpy(), log_prob.cpu().numpy(), value.cpu().item()
+        # 打包成一个大 tensor，一次 .cpu().numpy() = 一次 CUDA 同步
+        packed = torch.cat([
+            action,                 # (act_dim,)
+            log_prob.unsqueeze(0),  # (1,)
+            value,                  # (1, 1)
+        ])
+        packed_np = packed.cpu().numpy()
 
+        act_dim = action.shape[-1]
+        action_np = packed_np[:act_dim]
+        log_prob_np = packed_np[act_dim]
+        value_np = packed_np[act_dim + 1]
+
+        return action_np, log_prob_np, value_np
+    
     def act_inference(self, obs):
         """Evaluation: deterministic action (no noise)"""
         if not isinstance(obs, torch.Tensor):

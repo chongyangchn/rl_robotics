@@ -20,7 +20,7 @@ class G1Env:
         # ---------- 3 动作与控制相关信息 + 观测量信息----------
         self.num_joints = self.model.nq - 7     # 关节数量：29
         self.action_dim = self.model.nu         # 动作维度29 (双腿：6 × 2 = 12 ；腰部：3；双臂：7 × 2 = 14；) (合计：12 + 3 + 14 = 29)
-        self.obs_dim = 11 + 2 + 2 * self.num_joints + self.action_dim  + 2 
+        self.obs_dim = 11 + 2 + 2 * self.num_joints + self.action_dim  + 2 + 2  # 加了 2 维相位
 
         # 关节限位
         self.joint_low = self.model.actuator_ctrlrange[:, 0] # 获取XML中定义的关节限位
@@ -32,6 +32,10 @@ class G1Env:
         self.left_foot_site = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "left_foot")
         self.right_foot_site = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "right_foot")
         self.torso_site = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "imu_in_torso")
+
+        # ---- body id 缓存（替代硬编码 7 和 13） ----
+        self._left_foot_body = self.model.site_bodyid[self.left_foot_site]
+        self._right_foot_body = self.model.site_bodyid[self.right_foot_site]
 
         # 默认关节位置（reset 时用到）
         self.default_joint_pos = self.data.qpos[7:].copy()
@@ -45,28 +49,27 @@ class G1Env:
         # 速度指令（训练循环里可以重置它）
         self.command = np.array([0.2, 0.0], dtype=np.float32)   # [前向速度, 转向速度]
 
-
+        # ── 步态参数 ──
+        self.step_count = 0
+        self.gait_period = 0.8          # 一个完整步态周期（秒）
         
         print(f"[Env] Loaded G1 | 控制量维度={self.action_dim} | 观测量维度={self.obs_dim} | 时间步长{self.dt:.3f}s")
 
 
     def _get_foot_contacts(self):
         """检测左右脚是否着地，返回 (2,) 数组"""
+        """向量化版本：用 numpy 数组视图替代 Python for 循环"""
         contact = np.zeros(2, dtype=np.float32)
-
-        for i in range(self.data.ncon):
-            geom1 = self.data.contact[i].geom1
-            geom2 = self.data.contact[i].geom2
-            body1 = self.model.geom_bodyid[geom1]
-            body2 = self.model.geom_bodyid[geom2]
-
-            # left_ankle_roll_link body_id
-            if body1 == 7 or body2 == 7:
-                contact[0] = 1.0
-
-            # right_ankle_roll_link body_id
-            if body1 == 13 or body2 == 13:
-                contact[1] = 1.0
+        if self.data.ncon == 0:
+            return contact
+        geom1 = self.data.contact.geom1[:self.data.ncon]
+        geom2 = self.data.contact.geom2[:self.data.ncon]
+        body1 = self.model.geom_bodyid[geom1]
+        body2 = self.model.geom_bodyid[geom2]
+        contact[0] = float(np.any((body1 == self._left_foot_body)
+                                  | (body2 == self._left_foot_body)))
+        contact[1] = float(np.any((body1 == self._right_foot_body)
+                                  | (body2 == self._right_foot_body)))
         return contact
 
     # 1、获取观测量
@@ -98,6 +101,7 @@ class G1Env:
         """
         # 基座旋转矩阵
         rot = quat_to_rotmat(self.data.qpos[3:7])
+        self._cached_rot = rot
 
         local_lin_vel = rot.T @ self.data.qvel[:3]                          # 3  基座局部线速度（前后/左右/上下）
         local_ang_vel = rot.T @ self.data.qvel[3:6]                         # 3  基座局部角速度（滚转/俯仰/偏航）
@@ -112,6 +116,9 @@ class G1Env:
         torso_xmat = self.data.site_xmat[self.torso_site].reshape(3, 3)
         upright = torso_xmat[2, 2]  # 躯干 z 轴与世界 z 轴对齐程度            # 2  基座高度偏差 + 直立程度
 
+        # ── 步态相位（sin/cos 编码，让网络知道当前位置） ──
+        phase = 2.0 * np.pi * (self.step_count * self.dt / self.gait_period)
+        gait_phase = np.array([np.sin(phase), np.cos(phase)], dtype=np.float32)
 
         obs = np.concatenate([
             local_lin_vel,        # 3
@@ -123,6 +130,7 @@ class G1Env:
             prev_act,                  # 29
             foot_contact,         # 2
             [height_deviation, upright],  # 2
+            gait_phase,  # 2
         ])
 
         # 合计: 3+3+3+2+29+29+29+2+2 = 102
@@ -155,13 +163,15 @@ class G1Env:
         mujoco.mj_forward(self.model, self.data)
 
         self.prev_action.fill(0.0)
+        self.step_count = 0                         # ← 加这行
 
-        # self.command = np.array([
-        #     np.random.uniform(0.2, 0.6),  # 前向速度 0.2~0.6 m/s
-        #     np.random.uniform(-0.5, 0.5), # 转向速度 -0.5~0.5 rad/s
-        # ])
-        
-        self.command = np.array([0.3, 0.0])
+        # ── 随机化速度指令（提升泛化性） ──
+        self.command = np.array([
+            np.random.uniform(0.2, 0.6),  # 前向速度 0.2~0.6 m/s
+            np.random.uniform(-0.5, 0.5), # 转向速度 -0.5~0.5 rad/s
+        ])
+         
+        # self.command = np.array([0.3, 0.0])  # 固定的指令
 
         return self._get_obs()
 
@@ -181,38 +191,64 @@ class G1Env:
 
 
         self.prev_action = action.copy() 
+        self.step_count += 1   
         
         return obs, reward, is_done, info
 
     def _caculate_reward(self, action):
         sigma = 0.25
+        rot = self._cached_rot
+
         # 1、线速度跟踪
         lin_vel = self.data.qvel[:3]
-        rot = quat_to_rotmat(self.data.qpos[3:7])
         local_lin_vel = rot.T @ lin_vel
-        lin_vel_error = np.sum((self.command[[0]] - local_lin_vel[[0]])**2) # 只看 x 方向
-        track_lin_vel_reward = np.exp(-lin_vel_error / sigma**2)
+        lin_vel_error = np.sum((self.command[[0]] - local_lin_vel[[0]]) ** 2)
+        track_lin_vel_reward = np.exp(-lin_vel_error / sigma ** 2)
 
         # 2、角速度跟踪
         ang_vel = self.data.qvel[3:6]
         local_ang_vel = rot.T @ ang_vel
-        ang_vel_error = np.sum((self.command[1] - local_ang_vel[2])**2)  # 只看 z（偏航）
-        track_ang_vel_reward = np.exp(-ang_vel_error / sigma**2)
+        ang_vel_error = np.sum((self.command[1] - local_ang_vel[2]) ** 2)
+        track_ang_vel_reward = np.exp(-ang_vel_error / sigma ** 2)
         
         # 3、直立奖励
         projected_gravity = rot.T @ np.array([0.0, 0.0, -1.0])
-        upright_error = np.sum(projected_gravity[:2]**2)  # xy 分量平方和
-        upright_reward = np.exp(-upright_error / sigma**2)
+        upright_error = np.sum(projected_gravity[:2] ** 2)
+        upright_reward = np.exp(-upright_error / sigma ** 2)
 
         # 4、足部动作
+        # ── 步态奖励 ──
         foot_contact = self._get_foot_contacts()
-        air_time_reward = 0.0
+        gait_reward = 0.0
         command_mag = abs(self.command[0]) + abs(self.command[1])
         if command_mag > 0.1:
-            both_in_air = (1.0 - foot_contact[0]) * (1.0 - foot_contact[1])   # 双脚离地 → 1
-            single_stance = (foot_contact[0] + foot_contact[1]) == 1   # 恰好一只脚着地 → 1
-            air_time_reward = single_stance.astype(float) - both_in_air
-            # 单脚 → +1，双脚 → -1，都着地 → 0
+            # 期望的步态模式：相位前半周期左腿着地、右腿摆动
+            phase_val = (self.step_count * self.dt) % self.gait_period
+            left_should_be_contact = 1.0 if np.sin(2*np.pi*phase_val/self.gait_period) > 0 else 0.0
+            right_should_be_contact = 1.0 - left_should_be_contact
+
+            gait_reward = (
+                1.0
+                - 0.5 * abs(foot_contact[0] - left_should_be_contact)
+                - 0.5 * abs(foot_contact[1] - right_should_be_contact)
+            )
+
+        # ── 手臂摆动奖励（手臂与对侧腿同步摆动） ──
+        # 关节索引假设：双腿 12 个 → 腰 3 个 → 左臂 7 个 → 右臂 7 个
+        # qpos[7:] 的 [0:12] 是腿，[12:15] 是腰，[15:22] 是左臂，[22:29] 是右臂
+        joint_pos = self.data.qpos[7:] - self.default_joint_pos
+        # 左髋 pitch ≈ 索引 0，右髋 pitch ≈ 索引 6
+        left_hip = joint_pos[0]
+        right_hip = joint_pos[6]
+        # 左肩 pitch ≈ 索引 15，右肩 pitch ≈ 索引 22
+        left_shoulder = joint_pos[15]
+        right_shoulder = joint_pos[22]
+
+        # 期望：左肩应与右髋同相（右手在前时左腿在前）
+        arm_swing_reward = (
+            + np.exp(-(left_shoulder - right_hip * 0.6) ** 2 / 0.5 ** 2)
+            + np.exp(-(right_shoulder - left_hip * 0.6) ** 2 / 0.5 ** 2)
+        ) * 0.5
 
         # 5、动作平滑出发
         action_rate_penalty = np.mean((action - self.prev_action)**2)
@@ -224,7 +260,8 @@ class G1Env:
             + 2.0 * track_lin_vel_reward
             + 1.0 * track_ang_vel_reward
             + 1.0 * upright_reward
-            + 0.5 * air_time_reward
+            + 0.5 * gait_reward
+            + 0.3 * arm_swing_reward
             - 0.01 * action_rate_penalty
             + 0.5 * survival_reward
         ) / 100.0

@@ -1,4 +1,4 @@
-# humanoid/configs/ppo_walking_v2.yaml
+﻿# humanoid/configs/ppo_walking_v2.yaml
 
 algorithm:
   class_name: ppo
@@ -54,7 +54,7 @@ policy:
 # 训练过程参数
 runner:
   num_steps_per_env: 24
-  max_episodes: 100_000
+  max_episodes: 5_000
   steps_per_episode: 2048
   empirical_normalization: false
 

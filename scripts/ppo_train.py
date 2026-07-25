@@ -1,4 +1,4 @@
-# ?? libiomp5md.dll ??
+﻿# ?? libiomp5md.dll ??
 import os
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 
@@ -62,6 +62,7 @@ def train():
     checkpoint_interval = config['runner']['checkpoint_interval']
 
     buffer = RolloutBuffer()
+    buffer.allocate(steps_per_episode, g1_env.obs_dim, g1_env.action_dim)
     global_step = 0
 
     for episode in tqdm(range(max_episodes), desc="Training:"):
@@ -234,5 +235,5 @@ def evaluate_demo():
     print("演示结束")
 
 if __name__ == "__main__":
-    # train()
-    evaluate_demo()
+    train()
+    # evaluate_demo()

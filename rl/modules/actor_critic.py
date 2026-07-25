@@ -159,4 +159,21 @@ class ActorCritic(nn.Module):
         super().load_state_dict(state_dict, strict=strict)
         return True
 
+    def act_with_value(self, observations):
+        """一步 forward 同时返回 action, log_prob, value
+        取代分别调用 act() + get_actions_log_prob() + evaluate() 三次 forward。
+        返回:
+            action:   (N, action_dim)
+            log_prob: (N,)
+            value:    (N, 1)
+        """
+
+        self.update_distribution(observations)
+        action = self.distribution.sample()
+        log_prob = self.get_actions_log_prob(action)
+        value = self.critic(observations)
+
+        return  action, log_prob, value
+
+
 
